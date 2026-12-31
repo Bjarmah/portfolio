@@ -620,9 +620,10 @@ export const App: React.FC = () => {
           role="dialog"
           aria-modal="true"
           aria-label={activeModal.title}
+          data-lenis-prevent
           onClick={() => setActiveModal(null)}
         >
-          <div className="at-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="at-modal" data-lenis-prevent onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
               <div>
                 <div style={{ fontSize: 11, color: 'var(--ochre)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
