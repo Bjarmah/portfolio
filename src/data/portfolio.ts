@@ -501,7 +501,7 @@ export const PROJECTS: ProjectItem[] = [
     shortTitle: 'Applied AI Utilities',
     category: 'Applied AI Systems',
     year: '2026',
-    status: 'Daily Driver · 4 Tools',
+    status: 'Open Source · Daily Driver',
     tagline: 'Practical Windows & Chrome AI tools engineered for low idle RAM, offline fallback, and deterministic safety.',
     summary:
       'A suite of four daily-driver engineering tools combining OS-level Windows hooks, hybrid cloud/local LLM routing, and strict failure-mode engineering: `downloads-organizer` (deterministic + semantic file router with labeled benchmark eval), `quill-assist` (hotkey academic writing assistant with word-diff UI), and `chrome-omnibox-ai-paste` + `ai-mode-paste` (sub-millisecond Win32 UIA & MV3 image-to-AI-Mode bridges).',
@@ -517,9 +517,10 @@ export const PROJECTS: ProjectItem[] = [
       { label: 'Fast-Gate Hook', value: '<0.05 ms', note: 'Zero overhead on plain text & URLs' },
       { label: 'Safety Guarantee', value: 'Dry-run + Undo', note: 'Confidence gating + SHA-256 lossless dedup' },
     ],
+    repoUrl: 'https://github.com/Bjarmah/downloads-organizer',
     highlights: [
-      'Every utility ships with quantitative evaluation or automated unit test suites (pytest, unittest, node --test).',
-      'Graceful offline degradation: when cloud keys are absent or offline, semantic routing and writing polish fall back seamlessly to local heuristics or Ollama.',
+      'Every utility ships with quantitative evaluation or automated unit test suites (15 pytest checks in downloads-organizer, 13 in quill-assist).',
+      'Graceful offline degradation: when cloud keys are absent or offline, semantic routing and writing polish fall back to local heuristics or Ollama (open source at Bjarmah/downloads-organizer and Bjarmah/quill-assist).',
     ],
   },
   {
