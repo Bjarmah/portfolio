@@ -75,19 +75,19 @@ export const PROFILE = {
     {
       role: 'Web Developer Intern',
       org: 'Erudite Africa Network (KODER25) · Remote',
-      period: '2025',
+      period: 'May – Jun 2025',
       summary: 'Integrated the Paystack payment gateway into e-commerce checkout, customized WordPress sites, and handled web hosting and domain deployment.',
     },
     {
       role: 'Backend Intern',
-      org: 'Ideation Axis · Remote',
-      period: '2024',
+      org: 'Ideation Axis Group · Remote',
+      period: 'Oct – Dec 2024',
       summary: 'Developed and maintained RESTful APIs for startup MVPs along with authentication and authorization workflows.',
     },
     {
       role: 'Java Intern',
       org: 'CodTech IT Solutions · Remote',
-      period: '2024',
+      period: 'May – Jul 2024',
       summary: 'Developed core Java components and RESTful APIs supporting internal tools and client-facing web applications in a remote engineering team.',
     },
   ],
