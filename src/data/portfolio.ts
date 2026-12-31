@@ -48,6 +48,7 @@ export const PROFILE = {
   coordinates: '5.1053° N · 1.2466° W',
   email: 'bjarmah1@gmail.com',
   github: 'https://github.com/Bjarmah',
+  linkedinUrl: 'https://linkedin.com/in/bjarmah',
   orcid: '0009-0001-2602-4188',
   orcidUrl: 'https://orcid.org/0009-0001-2602-4188',
   cv: {
@@ -60,7 +61,7 @@ export const PROFILE = {
     {
       degree: 'MPhil in Computer Science',
       institution: 'University of Cape Coast (UCC) · Dept. of CS & IT',
-      period: 'In Progress',
+      period: 'Sep 2026 – Jul 2028 (Expected)',
       detail: 'Research focus: robust computer vision, low-budget detector repair, and verified applied AI systems.',
     },
     {

@@ -605,6 +605,9 @@ export const App: React.FC = () => {
             <a href={PROFILE.orcidUrl} target="_blank" rel="noreferrer" className="at-link-underline">
               ORCID {PROFILE.orcid} <ArrowUpRight size={13} />
             </a>
+            <a href={PROFILE.linkedinUrl} target="_blank" rel="noreferrer" className="at-link-underline">
+              linkedin.com/in/bjarmah <ArrowUpRight size={13} />
+            </a>
             <button onClick={copyEmail} className="at-link-underline">
               {copied ? <Check size={13} /> : <Copy size={13} />}
               {copied ? 'Copied bjarmah1@gmail.com' : PROFILE.email}
