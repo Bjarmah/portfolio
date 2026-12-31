@@ -4,7 +4,7 @@ export type VisionKernel = 'sobel' | 'laplacian' | 'ycbcr' | 'magnifier';
 export type PlateId = 'scanner' | 'stego' | 'vit' | 'canny';
 
 const PLATES: { id: PlateId; label: string; src: string; caption: string }[] = [
-  { id: 'scanner', label: 'Document Scanner', src: '/assets/doc_scanner_pipeline.png', caption: 'document-scanner-cv · 4-Point Homography Pipeline' },
+  { id: 'scanner', label: 'Document Scanner', src: '/assets/doc_scanner_pipeline_v2.png', caption: 'document-scanner-cv · Multi-Cue Homography & Sauvola Pipeline' },
   { id: 'stego', label: 'Steganography', src: '/assets/stego_img.png', caption: 'Steganography v3 · Concealed RGB Container' },
   { id: 'vit', label: 'ViT Pos-Sim', src: '/assets/vit_posim.png', caption: 'CSC811 ViT · Learned 2D Pos-Emb Cosine Similarity' },
   { id: 'canny', label: 'Canny DSP', src: '/assets/cv_canny.png', caption: 'Image_Processing · Multi-Threshold Canny Edges' },

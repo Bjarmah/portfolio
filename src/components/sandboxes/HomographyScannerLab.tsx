@@ -6,7 +6,7 @@ interface Point {
   y: number;
 }
 
-type ScanMode = 'bw' | 'clahe' | 'color' | 'edges';
+type ScanMode = 'sauvola' | 'color' | 'contrast' | 'edges';
 
 interface Props {
   theme: SandboxTheme;
@@ -19,14 +19,117 @@ const DEFAULT_CORNERS: Point[] = [
   { x: 42, y: 198 }, // BL
 ];
 
-function lerp(a: number, b: number, t: number) {
-  return a + (b - a) * t;
+/**
+ * Solve the 8-DOF planar projective homography H mapping 4 destination corners
+ * (x, y) to 4 source corners (u, v) via Gaussian elimination with partial pivoting.
+ * Returns [h0..h7] with h8 = 1, or null if the quadrilateral is degenerate.
+ */
+function solveHomography(srcRect: Point[], dstQuad: Point[]): number[] | null {
+  const A: number[][] = [];
+  const b: number[] = [];
+
+  for (let i = 0; i < 4; i++) {
+    const x = srcRect[i].x;
+    const y = srcRect[i].y;
+    const u = dstQuad[i].x;
+    const v = dstQuad[i].y;
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]);
+    b.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]);
+    b.push(v);
+  }
+
+  const n = 8;
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    let maxVal = Math.abs(A[col][col]);
+    for (let r = col + 1; r < n; r++) {
+      const val = Math.abs(A[r][col]);
+      if (val > maxVal) {
+        maxVal = val;
+        pivot = r;
+      }
+    }
+    if (maxVal < 1e-10) return null;
+
+    if (pivot !== col) {
+      [A[col], A[pivot]] = [A[pivot], A[col]];
+      [b[col], b[pivot]] = [b[pivot], b[col]];
+    }
+
+    const diag = A[col][col];
+    for (let c = col; c < n; c++) A[col][c] /= diag;
+    b[col] /= diag;
+
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const factor = A[r][col];
+      if (Math.abs(factor) < 1e-12) continue;
+      for (let c = col; c < n; c++) A[r][c] -= factor * A[col][c];
+      b[r] -= factor * b[col];
+    }
+  }
+  return b;
+}
+
+/** Build 2D summed-area tables (integral image + squared integral image) for O(1) window stats. */
+function buildIntegralTables(buf: Float32Array, w: number, h: number) {
+  const stride = w + 1;
+  const sum = new Float64Array((h + 1) * stride);
+  const sq = new Float64Array((h + 1) * stride);
+  for (let y = 0; y < h; y++) {
+    let rowSum = 0;
+    let rowSq = 0;
+    const prevRow = y * stride;
+    const currRow = (y + 1) * stride;
+    for (let x = 0; x < w; x++) {
+      const v = buf[y * w + x];
+      rowSum += v;
+      rowSq += v * v;
+      sum[currRow + x + 1] = sum[prevRow + x + 1] + rowSum;
+      sq[currRow + x + 1] = sq[prevRow + x + 1] + rowSq;
+    }
+  }
+  return { sum, sq, stride };
+}
+
+function queryWindowStats(
+  sum: Float64Array,
+  sq: Float64Array,
+  stride: number,
+  w: number,
+  h: number,
+  x: number,
+  y: number,
+  radius: number
+) {
+  const x0 = Math.max(0, x - radius);
+  const y0 = Math.max(0, y - radius);
+  const x1 = Math.min(w - 1, x + radius);
+  const y1 = Math.min(h - 1, y + radius);
+  const count = (x1 - x0 + 1) * (y1 - y0 + 1);
+
+  const a = y0 * stride + x0;
+  const b = y0 * stride + (x1 + 1);
+  const c = (y1 + 1) * stride + x0;
+  const d = (y1 + 1) * stride + (x1 + 1);
+
+  const s = sum[d] - sum[b] - sum[c] + sum[a];
+  const s2 = sq[d] - sq[b] - sq[c] + sq[a];
+  const mean = s / count;
+  const variance = Math.max(0, s2 / count - mean * mean);
+  return { mean, std: Math.sqrt(variance) };
 }
 
 export const HomographyScannerLab: React.FC<Props> = ({ theme }) => {
   const [corners, setCorners] = useState<Point[]>(DEFAULT_CORNERS);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
-  const [mode, setMode] = useState<ScanMode>('bw');
+  const [mode, setMode] = useState<ScanMode>('sauvola');
+  const [projMeta, setProjMeta] = useState<{ h31: number; h32: number; valid: boolean }>({
+    h31: 0,
+    h32: 0,
+    valid: true,
+  });
   const srcCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const dstCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -38,7 +141,6 @@ export const HomographyScannerLab: React.FC<Props> = ({ theme }) => {
   const muted = '#8D95A0';
   const mono = theme === 'atelier' ? "'IBM Plex Mono', monospace" : "'JetBrains Mono', monospace";
 
-  // Draw synthetic angled receipt on source canvas + warp into top-down output canvas
   useEffect(() => {
     const src = srcCanvasRef.current;
     const dst = dstCanvasRef.current;
@@ -52,14 +154,13 @@ export const HomographyScannerLab: React.FC<Props> = ({ theme }) => {
     src.width = W;
     src.height = H;
 
-    // 1. Render desk surface with subtle shadow lighting
+    // 1. Render desk surface
     const deskGrad = sCtx.createLinearGradient(0, 0, W, H);
     deskGrad.addColorStop(0, '#1e242b');
     deskGrad.addColorStop(1, '#0f1318');
     sCtx.fillStyle = deskGrad;
     sCtx.fillRect(0, 0, W, H);
 
-    // Subtle wood/mat grid
     sCtx.strokeStyle = 'rgba(255,255,255,0.04)';
     for (let x = 0; x < W; x += 24) {
       sCtx.beginPath();
@@ -68,34 +169,43 @@ export const HomographyScannerLab: React.FC<Props> = ({ theme }) => {
       sCtx.stroke();
     }
 
-    // 2. Render tilted synthetic document using fixed true document corners
+    // 2. Render tilted synthetic document using a true forward projective homography
     const docPts = DEFAULT_CORNERS;
+    const unitRect: Point[] = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 1, y: 1 },
+      { x: 0, y: 1 },
+    ];
+    const hDoc = solveHomography(unitRect, docPts);
+
+    const projectDoc = (u: number, v: number): Point => {
+      if (!hDoc) return { x: 0, y: 0 };
+      const denom = hDoc[6] * u + hDoc[7] * v + 1;
+      return {
+        x: (hDoc[0] * u + hDoc[1] * v + hDoc[2]) / denom,
+        y: (hDoc[3] * u + hDoc[4] * v + hDoc[5]) / denom,
+      };
+    };
+
     sCtx.save();
     sCtx.beginPath();
     sCtx.moveTo(docPts[0].x, docPts[0].y);
     docPts.slice(1).forEach((p) => sCtx.lineTo(p.x, p.y));
     sCtx.closePath();
-    const paperGrad = sCtx.createLinearGradient(40, 30, 270, 220);
+    const paperGrad = sCtx.createLinearGradient(45, 35, 265, 215);
     paperGrad.addColorStop(0, '#f3efe6');
-    paperGrad.addColorStop(0.55, '#dfd9cc');
-    paperGrad.addColorStop(1, '#bfb8a8'); // realistic directional shadow
+    paperGrad.addColorStop(0.46, '#e7e1d5');
+    paperGrad.addColorStop(0.54, '#9b9487'); // realistic diagonal cast shadow
+    paperGrad.addColorStop(1, '#7e786c');
     sCtx.fillStyle = paperGrad;
     sCtx.fill();
 
-    // Draw synthetic receipt lines projected via bilinear mapping onto the tilted sheet
-    const mapPt = (u: number, v: number) => {
-      const topX = lerp(docPts[0].x, docPts[1].x, u);
-      const topY = lerp(docPts[0].y, docPts[1].y, u);
-      const botX = lerp(docPts[3].x, docPts[2].x, u);
-      const botY = lerp(docPts[3].y, docPts[2].y, u);
-      return { x: lerp(topX, botX, v), y: lerp(topY, botY, v) };
-    };
-
     const drawQuadBar = (u0: number, u1: number, v0: number, v1: number, color: string) => {
-      const p0 = mapPt(u0, v0);
-      const p1 = mapPt(u1, v0);
-      const p2 = mapPt(u1, v1);
-      const p3 = mapPt(u0, v1);
+      const p0 = projectDoc(u0, v0);
+      const p1 = projectDoc(u1, v0);
+      const p2 = projectDoc(u1, v1);
+      const p3 = projectDoc(u0, v1);
       sCtx.beginPath();
       sCtx.moveTo(p0.x, p0.y);
       sCtx.lineTo(p1.x, p1.y);
@@ -106,23 +216,22 @@ export const HomographyScannerLab: React.FC<Props> = ({ theme }) => {
       sCtx.fill();
     };
 
-    // Header stripe + receipt typography bars + accent stamp
     drawQuadBar(0.1, 0.9, 0.08, 0.14, '#1b1d22');
-    drawQuadBar(0.1, 0.56, 0.19, 0.23, '#4b5563');
-    drawQuadBar(0.72, 0.9, 0.19, 0.23, '#c84b31');
+    drawQuadBar(0.1, 0.56, 0.19, 0.23, '#3c434f');
+    drawQuadBar(0.72, 0.9, 0.19, 0.23, '#b84a27');
     [0.3, 0.39, 0.48, 0.57, 0.66].forEach((v, i) => {
-      drawQuadBar(0.1, 0.42 + (i % 3) * 0.12, v, v + 0.036, '#27272a');
-      drawQuadBar(0.74, 0.9, v, v + 0.036, '#3f3f46');
+      drawQuadBar(0.1, 0.42 + (i % 3) * 0.12, v, v + 0.036, '#1f2228');
+      drawQuadBar(0.74, 0.9, v, v + 0.036, '#2d3139');
     });
-    drawQuadBar(0.1, 0.9, 0.76, 0.785, '#71717a');
+    drawQuadBar(0.1, 0.9, 0.76, 0.785, '#52525b');
     drawQuadBar(0.1, 0.45, 0.83, 0.89, '#111827');
     drawQuadBar(0.68, 0.9, 0.83, 0.89, '#1d4ed8');
     sCtx.restore();
 
-    // Capture raw pixels BEFORE drawing overlay handles so the warped output samples clean pixels
+    // Capture raw pixels BEFORE drawing interactive handles
     const srcImg = sCtx.getImageData(0, 0, W, H);
 
-    // 3. Draw active user-draggable 4-corner quad overlay
+    // 3. Draw draggable 4-corner quadrilateral overlay
     sCtx.strokeStyle = accent;
     sCtx.lineWidth = 2;
     sCtx.beginPath();
@@ -145,7 +254,7 @@ export const HomographyScannerLab: React.FC<Props> = ({ theme }) => {
       sCtx.fillText(labels[idx], p.x + 10, p.y + 3);
     });
 
-    // 4. Perform real 4-point inverse projection warp + enhancement mode onto dst canvas
+    // 4. Solve real 3x3 inverse projective homography (dst -> src) and resample bilinearly
     const DW = 220;
     const DH = 244;
     dst.width = DW;
@@ -154,76 +263,147 @@ export const HomographyScannerLab: React.FC<Props> = ({ theme }) => {
     const sData = srcImg.data;
     const dData = outImg.data;
 
-    // Sample warped RGB buffer first
+    const dstRect: Point[] = [
+      { x: 0, y: 0 },
+      { x: DW - 1, y: 0 },
+      { x: DW - 1, y: DH - 1 },
+      { x: 0, y: DH - 1 },
+    ];
+    const Hinv = solveHomography(dstRect, corners);
+    if (!Hinv) {
+      setProjMeta({ h31: 0, h32: 0, valid: false });
+      dCtx.putImageData(outImg, 0, 0);
+      return;
+    }
+    setProjMeta({ h31: Hinv[6], h32: Hinv[7], valid: true });
+
     const grayBuf = new Float32Array(DW * DH);
-    const rgbBuf = new Uint8ClampedArray(DW * DH * 3);
+    const rBuf = new Float32Array(DW * DH);
+    const gBuf = new Float32Array(DW * DH);
+    const bBuf = new Float32Array(DW * DH);
 
     for (let y = 0; y < DH; y++) {
-      const v = y / (DH - 1);
       for (let x = 0; x < DW; x++) {
-        const u = x / (DW - 1);
-        const topX = lerp(corners[0].x, corners[1].x, u);
-        const topY = lerp(corners[0].y, corners[1].y, u);
-        const botX = lerp(corners[3].x, corners[2].x, u);
-        const botY = lerp(corners[3].y, corners[2].y, u);
-        const sx = Math.max(0, Math.min(W - 1, Math.round(lerp(topX, botX, v))));
-        const sy = Math.max(0, Math.min(H - 1, Math.round(lerp(topY, botY, v))));
-        const si = (sy * W + sx) * 4;
-        const r = sData[si];
-        const g = sData[si + 1];
-        const b = sData[si + 2];
+        const denom = Hinv[6] * x + Hinv[7] * y + 1.0;
+        const sx = (Hinv[0] * x + Hinv[1] * y + Hinv[2]) / denom;
+        const sy = (Hinv[3] * x + Hinv[4] * y + Hinv[5]) / denom;
+
+        const x0 = Math.max(0, Math.min(W - 2, Math.floor(sx)));
+        const y0 = Math.max(0, Math.min(H - 2, Math.floor(sy)));
+        const fx = Math.max(0, Math.min(1, sx - x0));
+        const fy = Math.max(0, Math.min(1, sy - y0));
+
+        const i00 = (y0 * W + x0) * 4;
+        const i10 = i00 + 4;
+        const i01 = i00 + W * 4;
+        const i11 = i01 + 4;
+
+        const w00 = (1 - fx) * (1 - fy);
+        const w10 = fx * (1 - fy);
+        const w01 = (1 - fx) * fy;
+        const w11 = fx * fy;
+
+        const r = sData[i00] * w00 + sData[i10] * w10 + sData[i01] * w01 + sData[i11] * w11;
+        const g = sData[i00 + 1] * w00 + sData[i10 + 1] * w10 + sData[i01 + 1] * w01 + sData[i11 + 1] * w11;
+        const b = sData[i00 + 2] * w00 + sData[i10 + 2] * w10 + sData[i01 + 2] * w01 + sData[i11 + 2] * w11;
+
         const di = y * DW + x;
-        rgbBuf[di * 3] = r;
-        rgbBuf[di * 3 + 1] = g;
-        rgbBuf[di * 3 + 2] = b;
+        rBuf[di] = r;
+        gBuf[di] = g;
+        bBuf[di] = b;
         grayBuf[di] = 0.299 * r + 0.587 * g + 0.114 * b;
       }
     }
 
-    for (let y = 0; y < DH; y++) {
-      for (let x = 0; x < DW; x++) {
-        const i = y * DW + x;
-        const o = i * 4;
-        const gVal = grayBuf[i];
-
-        if (mode === 'bw') {
-          // Adaptive local threshold approximation (compensates diagonal shadow!)
-          const localExpected = 225 - (x / DW) * 32 - (y / DH) * 28;
-          const bw = gVal < localExpected - 38 ? 16 : 250;
-          dData[o] = bw;
-          dData[o + 1] = bw;
-          dData[o + 2] = bw;
+    if (mode === 'sauvola') {
+      // Real O(1) Sauvola (2000) local binarization via summed-area tables (no hardcoded gradient)
+      const { sum, sq, stride } = buildIntegralTables(grayBuf, DW, DH);
+      const radius = 14;
+      const k = 0.22;
+      for (let y = 0; y < DH; y++) {
+        for (let x = 0; x < DW; x++) {
+          const i = y * DW + x;
+          const { mean, std } = queryWindowStats(sum, sq, stride, DW, DH, x, y, radius);
+          const thresh = mean * (1.0 + k * (std / 128.0 - 1.0));
+          const val = grayBuf[i] > thresh ? 250 : 18;
+          const o = i * 4;
+          dData[o] = val;
+          dData[o + 1] = val;
+          dData[o + 2] = val;
           dData[o + 3] = 255;
-        } else if (mode === 'clahe') {
-          const stretched = Math.max(0, Math.min(255, Math.round((gVal - 40) * 1.35)));
-          dData[o] = stretched;
-          dData[o + 1] = stretched;
-          dData[o + 2] = stretched;
+        }
+      }
+    } else if (mode === 'color') {
+      // Real local background estimation (mean + 0.9*std upper envelope per channel) + division
+      const tR = buildIntegralTables(rBuf, DW, DH);
+      const tG = buildIntegralTables(gBuf, DW, DH);
+      const tB = buildIntegralTables(bBuf, DW, DH);
+      const radius = 18;
+      for (let y = 0; y < DH; y++) {
+        for (let x = 0; x < DW; x++) {
+          const i = y * DW + x;
+          const o = i * 4;
+          const stR = queryWindowStats(tR.sum, tR.sq, tR.stride, DW, DH, x, y, radius);
+          const stG = queryWindowStats(tG.sum, tG.sq, tG.stride, DW, DH, x, y, radius);
+          const stB = queryWindowStats(tB.sum, tB.sq, tB.stride, DW, DH, x, y, radius);
+          const bgR = Math.max(40, stR.mean + 0.9 * stR.std);
+          const bgG = Math.max(40, stG.mean + 0.9 * stG.std);
+          const bgB = Math.max(40, stB.mean + 0.9 * stB.std);
+          dData[o] = Math.min(255, Math.round((rBuf[i] / bgR) * 246));
+          dData[o + 1] = Math.min(255, Math.round((gBuf[i] / bgG) * 246));
+          dData[o + 2] = Math.min(255, Math.round((bBuf[i] / bgB) * 246));
           dData[o + 3] = 255;
-        } else if (mode === 'color') {
-          // Illumination normalization removes shadow gradient while preserving ink hues
-          const bgEst = 235 - (x / DW) * 34 - (y / DH) * 30;
-          const gain = 248 / Math.max(120, bgEst);
-          dData[o] = Math.min(255, Math.round(rgbBuf[i * 3] * gain));
-          dData[o + 1] = Math.min(255, Math.round(rgbBuf[i * 3 + 1] * gain));
-          dData[o + 2] = Math.min(255, Math.round(rgbBuf[i * 3 + 2] * gain));
+        }
+      }
+    } else if (mode === 'contrast') {
+      // Local contrast normalization using windowed mean/std
+      const { sum, sq, stride } = buildIntegralTables(grayBuf, DW, DH);
+      const radius = 22;
+      for (let y = 0; y < DH; y++) {
+        for (let x = 0; x < DW; x++) {
+          const i = y * DW + x;
+          const o = i * 4;
+          const { mean, std } = queryWindowStats(sum, sq, stride, DW, DH, x, y, radius);
+          const norm = 190 + ((grayBuf[i] - mean) / Math.max(18, std)) * 58;
+          const val = Math.max(0, Math.min(255, Math.round(norm)));
+          dData[o] = val;
+          dData[o + 1] = val;
+          dData[o + 2] = val;
           dData[o + 3] = 255;
-        } else {
-          // Sobel magnitude edge map
+        }
+      }
+    } else {
+      // 3x3 Sobel gradient magnitude
+      for (let y = 0; y < DH; y++) {
+        const ym = Math.max(0, y - 1);
+        const yp = Math.min(DH - 1, y + 1);
+        for (let x = 0; x < DW; x++) {
           const xm = Math.max(0, x - 1);
           const xp = Math.min(DW - 1, x + 1);
-          const ym = Math.max(0, y - 1);
-          const yp = Math.min(DH - 1, y + 1);
-          const gx = grayBuf[y * DW + xp] - grayBuf[y * DW + xm];
-          const gy = grayBuf[yp * DW + x] - grayBuf[ym * DW + x];
-          const mag = Math.min(255, Math.round(Math.hypot(gx, gy) * 2.4));
-          dData[o] = mag > 38 ? 56 : 12;
-          dData[o + 1] = mag > 38 ? Math.min(255, mag + 60) : 16;
-          dData[o + 2] = mag > 38 ? 248 : 24;
+          const gx =
+            -grayBuf[ym * DW + xm] +
+            grayBuf[ym * DW + xp] -
+            2 * grayBuf[y * DW + xm] +
+            2 * grayBuf[y * DW + xp] -
+            grayBuf[yp * DW + xm] +
+            grayBuf[yp * DW + xp];
+          const gy =
+            -grayBuf[ym * DW + xm] -
+            2 * grayBuf[ym * DW + x] -
+            grayBuf[ym * DW + xp] +
+            grayBuf[yp * DW + xm] +
+            2 * grayBuf[yp * DW + x] +
+            grayBuf[yp * DW + xp];
+          const mag = Math.min(255, Math.round(Math.hypot(gx, gy) * 0.65));
+          const o = (y * DW + x) * 4;
+          dData[o] = mag > 26 ? 217 : 14;
+          dData[o + 1] = mag > 26 ? Math.min(230, Math.round(mag * 0.78)) : 14;
+          dData[o + 2] = mag > 26 ? 48 : 13;
           dData[o + 3] = 255;
         }
       }
     }
+
     dCtx.putImageData(outImg, 0, 0);
   }, [corners, mode, accent, mono]);
 
@@ -286,19 +466,19 @@ export const HomographyScannerLab: React.FC<Props> = ({ theme }) => {
       >
         <div>
           <div style={{ fontFamily: mono, fontSize: 10.5, color: accent, letterSpacing: '0.09em' }}>
-            LIVE INTERACTIVE CLASSICAL CV · DRAG THE 4 CORNERS
+            8-DOF PROJECTIVE HOMOGRAPHY · DRAG THE 4 CORNERS
           </div>
           <div style={{ fontSize: 15.5, fontWeight: 600, marginTop: 2 }}>
-            4-Point Perspective Homography & Illumination Normalization
+            3×3 DLT Homography Warp &amp; Integral-Image Sauvola Binarization
           </div>
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {(
             [
-              ['bw', 'Adaptive B&W'],
+              ['sauvola', 'Sauvola B&W'],
               ['color', 'Shadow-Free Color'],
-              ['clahe', 'CLAHE Gray'],
-              ['edges', 'Sobel Edges'],
+              ['contrast', 'Local Contrast'],
+              ['edges', 'Sobel 3×3'],
             ] as [ScanMode, string][]
           ).map(([m, label]) => (
             <button
@@ -306,7 +486,7 @@ export const HomographyScannerLab: React.FC<Props> = ({ theme }) => {
               onClick={() => setMode(m)}
               style={{
                 padding: '5px 10px',
-                borderRadius: 6,
+                borderRadius: 3,
                 border: `1px solid ${mode === m ? accent : border}`,
                 background: mode === m ? accent : surface,
                 color: mode === m ? '#fff' : text,
@@ -322,7 +502,7 @@ export const HomographyScannerLab: React.FC<Props> = ({ theme }) => {
             onClick={() => setCorners(DEFAULT_CORNERS)}
             style={{
               padding: '5px 10px',
-              borderRadius: 6,
+              borderRadius: 3,
               border: `1px solid ${border}`,
               background: 'transparent',
               color: muted,
@@ -344,7 +524,7 @@ export const HomographyScannerLab: React.FC<Props> = ({ theme }) => {
           alignItems: 'center',
         }}
       >
-        <div style={{ background: surface, border: `1px solid ${border}`, borderRadius: 10, padding: 10 }}>
+        <div style={{ background: surface, border: `1px solid ${border}`, borderRadius: 4, padding: 10 }}>
           <div style={{ fontFamily: mono, fontSize: 10, color: muted, marginBottom: 6 }}>
             SOURCE QUAD · DRAG [TL, TR, BR, BL] HANDLES
           </div>
@@ -353,17 +533,39 @@ export const HomographyScannerLab: React.FC<Props> = ({ theme }) => {
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={() => setDragIdx(null)}
-            style={{ width: '100%', height: 'auto', borderRadius: 6, cursor: dragIdx !== null ? 'grabbing' : 'grab', touchAction: 'none', display: 'block' }}
+            style={{
+              width: '100%',
+              height: 'auto',
+              borderRadius: 2,
+              cursor: dragIdx !== null ? 'grabbing' : 'grab',
+              touchAction: 'none',
+              display: 'block',
+            }}
           />
         </div>
 
-        <div style={{ background: surface, border: `1px solid ${border}`, borderRadius: 10, padding: 10 }}>
-          <div style={{ fontFamily: mono, fontSize: 10, color: accent, marginBottom: 6 }}>
-            LIVE PERSPECTIVE-WARPED OUTPUT ({mode.toUpperCase()})
+        <div style={{ background: surface, border: `1px solid ${border}`, borderRadius: 4, padding: 10 }}>
+          <div
+            style={{
+              fontFamily: mono,
+              fontSize: 10,
+              color: accent,
+              marginBottom: 6,
+              display: 'flex',
+              justifyContent: 'space-between',
+              gap: 8,
+            }}
+          >
+            <span>RECTIFIED OUTPUT ({mode.toUpperCase()})</span>
+            <span style={{ color: muted }}>
+              {projMeta.valid
+                ? `h31=${projMeta.h31.toExponential(1)} h32=${projMeta.h32.toExponential(1)}`
+                : 'DEGENERATE QUAD'}
+            </span>
           </div>
           <canvas
             ref={dstCanvasRef}
-            style={{ width: '100%', maxWidth: 230, margin: '0 auto', height: 'auto', borderRadius: 6, display: 'block' }}
+            style={{ width: '100%', maxWidth: 230, margin: '0 auto', height: 'auto', borderRadius: 2, display: 'block' }}
           />
         </div>
       </div>
