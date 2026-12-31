@@ -48,6 +48,8 @@ export const PROFILE = {
   coordinates: '5.1053° N · 1.2466° W',
   email: 'bjarmah1@gmail.com',
   github: 'https://github.com/Bjarmah',
+  orcid: '0009-0001-2602-4188',
+  orcidUrl: 'https://orcid.org/0009-0001-2602-4188',
   cv: {
     version: 'v5',
     updated: 'Dec 2026',
