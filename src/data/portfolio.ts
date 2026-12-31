@@ -426,6 +426,7 @@ export const PROJECTS: ProjectItem[] = [
       { src: '/assets/vit_posim.png', caption: 'Learned 2D cosine similarity across positional embeddings' },
       { src: '/assets/vit_filters.png', caption: 'Principal components of learned linear patch-embedding filters' },
     ],
+    repoUrl: 'https://github.com/Bjarmah/ViT_Group4_CSC811',
     highlights: [
       'Every plotted number in comparison_table.md is traced directly to its JSON log or source paper table—zero unverified estimates.',
       'Reproduced the inductive-bias data-efficiency gap between CNNs and ViTs on small datasets with equal-update audit checks.',
