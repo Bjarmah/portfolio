@@ -529,7 +529,7 @@ export const PROJECTS: ProjectItem[] = [
     status: 'Open Source · 2 Repos',
     tagline: 'Two-player webcam Rock-Paper-Scissors via 21-point MediaPipe landmarks alongside spatial & 2D-FFT image processing.',
     summary:
-      'Combines two computer vision repositories: `Computer_Vision_Assignment_` (real-time two-player gesture recognition via MediaPipe 21-point hand skeletons with multi-frame flicker smoothing) and `Image_Processing` (classical spatial/frequency DSP covering contrast stretching, median/Gaussian denoising, Sobel/Laplacian/Canny edges, and 2D-FFT filtering).',
+      'Combines two computer vision repositories: `HandTracking_cV2` (real-time two-player gesture recognition via MediaPipe 21-point hand skeletons with multi-frame flicker smoothing) and `Image_Processing` (classical spatial/frequency DSP covering contrast stretching, median/Gaussian denoising, Sobel/Laplacian/Canny edges, and 2D-FFT filtering).',
     architecture: [
       'MediaPipe legacy Hands landmark extractor splitting Player 1 / Player 2 dynamically by horizontal centroid',
       'Extended-finger geometric classifier stabilized across sliding temporal frame window',
@@ -546,10 +546,10 @@ export const PROJECTS: ProjectItem[] = [
       { src: '/assets/cv_canny.png', caption: 'Multi-threshold Canny edge extraction benchmark' },
       { src: '/assets/cv_fft.png', caption: '2D-FFT frequency-domain smoothing & sharpening comparison' },
     ],
-    repoUrl: 'https://github.com/Bjarmah/Computer_Vision_Assignment_',
+    repoUrl: 'https://github.com/Bjarmah/HandTracking_cV2',
     highlights: [
       'Bridges spatial-domain and frequency-domain intuition essential for diagnosing compression artifacts in deep detectors.',
-      'Open-source repositories on GitHub (Computer_Vision_Assignment_ and Image_Processing) with reproducible scripts and figures.',
+      'Repositories on GitHub (HandTracking_cV2 and Image_Processing) with reproducible scripts and figures.',
     ],
   },
 ];

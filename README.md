@@ -1,5 +1,7 @@
 # Benedict Jason Armah — Applied AI & Computer Vision Portfolio
 
+**Live Site:** https://benedict-armah.vercel.app · **CV (v5):** https://benedict-armah.vercel.app/cv/Benedict_Armah_CV_v5.pdf
+
 Standalone production portfolio built with **React 19, TypeScript, Vite, Three.js, GSAP, and Lenis**, combining editorial typography with real client-side Computer Vision and Applied AI interactive sandboxes.
 
 ## Features
