@@ -51,10 +51,10 @@ export const PROFILE = {
   orcid: '0009-0001-2602-4188',
   orcidUrl: 'https://orcid.org/0009-0001-2602-4188',
   cv: {
-    version: 'v5',
+    version: 'v5.1',
     updated: 'Dec 2026',
-    url: '/cv/Benedict_Armah_CV_v5.pdf',
-    downloadName: 'Benedict_Jason_Armah_CV_v5.pdf',
+    url: '/cv/Benedict_Armah_CV_v5.1.pdf',
+    downloadName: 'Benedict_Jason_Armah_CV_v5.1.pdf',
   },
   education: [
     {
